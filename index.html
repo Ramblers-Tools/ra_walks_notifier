@@ -218,6 +218,11 @@
               <input id="reqMarketing" type="checkbox" checked style="margin-top:3px; width:16px; height:16px; accent-color:#2F6D5B; flex-shrink:0;">
               <span>We may get in touch from time to time about product updates and other tools your group may find helpful.</span>
             </label>
+            <label aria-hidden="true" style="position:absolute; left:-10000px; width:1px; height:1px; overflow:hidden;">
+              <span>Website</span>
+              <input id="reqWebsite" type="text" tabindex="-1" autocomplete="off">
+            </label>
+            <div class="cf-turnstile" data-sitekey="0x4AAAAAAEL2xAufWp6Ryd3W" data-theme="light"></div>
             <div id="reqError" style="display:none; background:#FBE3D6; color:#9A3D12; font-size:14px; font-weight:600; padding:11px 14px; border-radius:9px;"></div>
             <button id="reqSubmit" type="submit" class="btn-hover" style="background:#E4772E; color:#fff; border:none; font-weight:700; font-size:16px; padding:15px; border-radius:11px; cursor:pointer; margin-top:4px;">Send request</button>
             <p style="font-size:12.5px; color:#8a8271; margin:2px 0 0; text-align:center;">We'll reply to arrange setup. No spam, ever.</p>
@@ -246,11 +251,11 @@
   </footer>
 </div>
 
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 <script>
-  // Where the request form POSTs. Holds the smtp2go API key server-side
-  // (a Cloudflare Worker) so it never touches this static page. The page
-  // sends JSON { name, group, email, marketingOptIn } and the worker sends the email.
-  const FORM_ENDPOINT = 'https://little-mouse-a924.me-e89.workers.dev/';
+  // The protected Joomla endpoint holds the Zammad API credential. Product and
+  // support type are set server-side, so this static page cannot alter them.
+  const FORM_ENDPOINT = 'https://ramblers.tools/index.php?option=com_ajax&module=ramblers_support&method=walksNotifierAccessRequest&format=json';
 
   function detectOs() {
     const ua = navigator.userAgent || '';
@@ -314,31 +319,47 @@
   const form = document.getElementById('requestForm');
   const errorBox = document.getElementById('reqError');
   const submitBtn = document.getElementById('reqSubmit');
+  const turnstileWidget = form.querySelector('.cf-turnstile');
+  const resetTurnstile = () => {
+    if (window.turnstile && turnstileWidget) window.turnstile.reset(turnstileWidget);
+  };
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = document.getElementById('reqName').value.trim();
     const group = document.getElementById('reqGroup').value.trim();
     const email = document.getElementById('reqEmail').value.trim();
     const marketingOptIn = document.getElementById('reqMarketing').checked;
+    const website = document.getElementById('reqWebsite').value;
+    const turnstileResponse = form.querySelector('[name="cf-turnstile-response"]')?.value || '';
     const showError = (msg) => { errorBox.textContent = msg; errorBox.style.display = 'block'; };
     errorBox.style.display = 'none';
     if (!name || !group || !email) { showError('Please fill in all three fields.'); return; }
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showError('That email doesn’t look right — please check it.'); return; }
+    if (!turnstileResponse) { showError('Please complete the security check and try again.'); return; }
     submitBtn.disabled = true;
     submitBtn.textContent = 'Sending…';
     submitBtn.style.opacity = '0.6';
     try {
       const res = await fetch(FORM_ENDPOINT, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, group, email, marketingOptIn }),
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: new URLSearchParams({
+          name,
+          group,
+          email,
+          marketingOptIn: marketingOptIn ? '1' : '0',
+          website,
+          'cf-turnstile-response': turnstileResponse
+        }).toString(),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) throw new Error(data.error || '');
+      const result = data.data || data;
+      if (!res.ok || data.success === false || !result.ok) throw new Error(result.error || data.message || '');
       document.getElementById('reqDoneMsg').textContent = `Thanks — we've got your details and we'll be in touch soon to get ${group} set up.`;
       form.style.display = 'none';
       document.getElementById('reqDone').style.display = 'block';
     } catch (err) {
+      resetTurnstile();
       submitBtn.disabled = false;
       submitBtn.textContent = 'Send request';
       submitBtn.style.opacity = '1';
